@@ -49,7 +49,7 @@ const state = {
   groupId: null,
   isSubmitted: false,
   results: null,
-  lectureOpen: false,
+  lectureOpen: true,
   sidebarCollapsed: false
 };
 
@@ -89,8 +89,13 @@ function loadCurrentSubject() {
     $('content').hidden = false;
     renderFilters();
     renderLibrary();
-    $('lectureBody').innerHTML = '<div class="lecture-empty">进入题组后，这里会显示相关讲义速查。</div>';
-    $('lectureSub').textContent = '与本题组相关';
+    $('lectureBody').innerHTML = `<div class="lecture-empty">
+      <div class="lec-guide-icon">▤</div>
+      <p>讲义依据</p>
+      <div class="small muted">题目来源与讲义对照</div>
+      <a class="lec-link" href="https://app.notion.com/p/41133d3af50a810794ccf4cdf567b61a" target="_blank" rel="noopener">查看考试重点资料 →</a>
+    </div>`;
+    $('lectureSub').textContent = '复习资料';
   }).catch(err => {
     $('loading').innerHTML = `<div class="empty-state"><span class="big">!</span><p>${esc(err.message)}</p><p class="small muted">请确认 data/ 目录下的题库文件与 index.html 放在一起。</p></div>`;
   });
@@ -103,7 +108,7 @@ function groupTypes(data) {
   return [...set];
 }
 function typeLabel(type) {
-  return ({ single: '单项选择', multi: '多项选择', blank: '填空题', judge: '判断题' })[type] || type;
+  return ({ single: '单项选择', multi: '多项选择', blank: '填空题', judge: '判断题', order: '排序题', self: '自评题', verify: '待核对' })[type] || type;
 }
 function renderFilters() {
   const d = state.data;
@@ -115,7 +120,17 @@ function renderFilters() {
     </div>`;
   const countBy = (attr, value) => groups.filter(g => g[attr] === value).length;
   const uniq = (attr) => [...new Set(groups.map(g => g[attr]))];
-  $('chapterFilter').innerHTML = build('chapter', [{ value: '全部章节', count: groups.length }, ...uniq('chapter').map(v => ({ value: v, count: countBy('chapter', v) }))], state.filters.chapter);
+  // 章节树：参考站风格（图标 + 名称 + 数量）
+  const chapters = uniq('chapter').sort((a, b) => countBy('chapter', b) - countBy('chapter', a));
+  $('chapterFilter').innerHTML = `
+    <button class="filter-item tree-item ${state.filters.chapter === '全部章节' ? 'active' : ''}" data-filter="chapter" data-value="全部章节">
+      <span class="tree-ico">▤</span><span class="tree-name">全部章节</span><span class="count">${groups.length}</span>
+    </button>` + chapters.map(v => `
+    <button class="filter-item tree-item ${v === state.filters.chapter ? 'active' : ''}" data-filter="chapter" data-value="${esc(v)}">
+      <span class="tree-ico">◈</span><span class="tree-name">${esc(v)}</span><span class="count">${countBy('chapter', v)}</span>
+    </button>`).join('');
+  $('sideTitle').textContent = `${d.meta.label || ''}章节`;
+  $('favCount').textContent = Object.keys(favorites).length;
   $('sourceFilter').innerHTML = build('source', [{ value: '全部来源', count: groups.length }, ...uniq('source').map(v => ({ value: v, count: countBy('source', v) }))], state.filters.source);
   const typeCounts = {};
   groups.forEach(g => g.stems.forEach(s => { const t = typeLabel(s.type); typeCounts[t] = (typeCounts[t] || 0) + 1; }));
@@ -237,7 +252,6 @@ function startGroup(id) {
   state.results = null;
   renderQuiz();
   renderLecture();
-  $('bottombar').hidden = false;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -256,37 +270,68 @@ function renderQuiz() {
   const g = currentGroup();
   const list = currentList();
   const idx = list.findIndex(x => x.id === g.id);
-  const savedAnswers = answers;
   const r = state.results;
+  const typeName = typeLabel(g.stems[0]?.type);
+  // 共用选项：优先取题组自带 options，否则收集所有 stem 的 options 合并
+  let sharedOpts = g.options || [];
+  if (!sharedOpts.length) {
+    const seen = new Set();
+    g.stems.forEach(s => (s.options || []).forEach(o => { if (!seen.has(o.key)) { seen.add(o.key); sharedOpts.push(o); } }));
+  }
+  const hasShared = g.stems.some(s => ['single', 'multi'].includes(s.type)) && sharedOpts.length > 2 && g.stems.length > 1;
+
   $('content').innerHTML = `
-    <div class="quiz-head">
-      <div class="quiz-head-top">
-        <div>
-          <button class="link-btn" id="backToList" style="padding:0;margin-bottom:6px">← 返回题组列表</button>
-          <h1>${esc(g.title)}</h1>
-          <div class="sub">${esc(g.chapter)} · ${esc(g.source)} · ${g.stems.length} 个小题 · ${(g.tags || []).join(' / ')}</div>
-        </div>
-        <div class="quiz-head-actions">
-          <button class="btn btn-sm" id="lectureToggle">${state.lectureOpen ? '收起讲义' : '📖 讲义'}</button>
-          ${state.isSubmitted ? `<button class="btn btn-sm" id="redoBtn">修改作答</button>` : ''}
+    <div class="study-content">
+      <div class="breadcrumb">
+        <button class="link-btn" id="backToList" style="padding:0">${esc(g.chapter)}</button>
+        <span>›</span><span>${esc(typeName)}</span>
+        <span>›</span><strong>题组第 ${idx + 1} 页</strong>
+      </div>
+      <div class="content-heading">
+        <div><h1>${esc(g.title)}</h1><div class="heading-sub">${esc(g.source)} · ${g.stems.length} 个小题</div></div>
+        <div class="heading-actions">
+          <button class="ghost-button ${favorites[g.id] ? 'fav-on' : ''}" id="favBtn2">${favorites[g.id] ? '★ 已收藏' : '☆ 收藏'}</button>
+          <button class="ghost-button" id="noteBtn2">笔记</button>
         </div>
       </div>
-      <div class="quiz-progress-line">
-        <div class="bar"><i style="width:${list.length ? (idx + 1) / list.length * 100 : 0}%"></i></div>
-        <span>第 ${idx + 1} / ${list.length} 组</span>
+      ${state.isSubmitted && r ? resultBannerHtml(r) : ''}
+      <div class="study-body ${hasShared ? '' : 'no-shared'}">
+        ${hasShared ? `<div class="option-bank">
+          <div class="section-label">共用选项 <span class="count">${sharedOpts.length}</span></div>
+          <div class="option-grid">${sharedOpts.map(o => `
+            <div class="shared-option"><span class="option-key">${esc(o.key)}</span><span class="option-text">${highlight(o.text)}</span></div>`).join('')}</div>
+        </div>` : ''}
+        <div class="question-side">
+          <div class="question-card">
+            <div class="question-card-top">
+              <span class="badge blue">${esc(typeName)}</span>
+              <span>题组 ${idx + 1} / ${list.length}</span><span>来源 ${esc(g.source)}</span>
+              ${state.isSubmitted ? `<button class="link-btn" id="redoBtn" style="margin-left:auto">重做本题组</button>` : ''}
+            </div>
+            <div class="stem-list">
+              ${g.stems.map((s, i) => stemHtml(s, i, answers, r)).join('')}
+            </div>
+          </div>
+          <div class="bottom-nav">
+            <button class="ghost-button" id="prevGroupBtn2">← 上一组</button>
+            <span class="nav-info">跳至 / ${list.length} 组</span>
+            <button class="ghost-button" id="nextGroupBtn2">下一组 →</button>
+            <button class="btn btn-primary" id="submitBtn2" style="margin-left:auto">${state.isSubmitted ? '↻ 修改作答' : '提交本题组'}</button>
+          </div>
+          <div class="keyboard-tip muted">键盘快捷键：← → 切换题组 · 字母键选项 · Enter 提交 · S 讲义</div>
+        </div>
       </div>
-    </div>
-    ${state.isSubmitted && r ? resultBannerHtml(r) : ''}
-    ${g.stem ? `<div class="shared-stem"><div class="stem-label">共用题干 · ${g.stems.length} 个小题共用</div><div>${highlight(g.stem)}</div></div>` : ''}
-    ${g.stems.map((s, i) => stemHtml(s, i, savedAnswers, r)).join('')}
-    <div class="card small muted" style="text-align:center;padding:12px">
-      快捷键：← / → 切换题组 · Enter 提交 · S 开关讲义 · Esc 关闭弹窗
     </div>`;
 
   $('backToList').onclick = backToList;
-  $('lectureToggle').onclick = toggleLecture;
+  $('favBtn2').onclick = toggleFavorite;
+  $('noteBtn2').onclick = openNotes;
+  $('prevGroupBtn2').onclick = () => navigateGroup(-1);
+  $('nextGroupBtn2').onclick = () => navigateGroup(1);
+  $('submitBtn2').onclick = submitGroup;
   if ($('redoBtn')) $('redoBtn').onclick = redoGroup;
   bindStemEvents(g);
+  $('bottombar').hidden = true; // 新版做题界面已内置底部导航，隐藏旧底栏
   updateBottomBar();
   renderSideProgress();
 }
@@ -309,50 +354,71 @@ function stemHtml(s, index, savedAnswers, result) {
   const val = savedAnswers[s.id] || [];
   const res = result && result.details[s.id];
   const type = s.type;
-  let body = '';
+  const mode = typeLabel(type);
+  let answerArea = '';
+
   if (type === 'blank') {
-    body = `<div>${(s.blanks || ['']).map((label, i) => `
+    answerArea = `<div class="blank-answers">${(s.blanks || ['']).map((label, i) => `
       <div class="blank-row"><label>${esc(label || `第 ${i + 1} 空`)}：</label>
         <input class="blank-input" data-blank="${i}" data-stem="${esc(s.id)}" value="${esc(val[i] || '')}" placeholder="填写答案" ${state.isSubmitted ? 'readonly' : ''} />
         ${res && res.blankOk && res.blankOk[i] === false ? `<span class="red small">参考答案：${esc(s.answer[i] || '')}</span>` : ''}
       </div>`).join('')}</div>`;
-  } else {
-    body = `<div class="${type === 'judge' ? 'judge-options' : 'options'}">
-      ${(s.options || []).map(o => {
-        const selected = val.includes(o.key);
-        let cls = selected ? 'selected' : '';
-        if (res) {
-          const isAnswer = s.answer.includes(o.key);
-          if (isAnswer && selected) cls = 'correct';
-          else if (isAnswer && !selected) cls = 'missed';
-          else if (!isAnswer && selected) cls = 'wrong';
-        }
-        const note = res && s.answer.includes(o.key) ? '<span class="opt-note">✓ 正确答案</span>' : '';
-        return `<button type="button" class="option ${cls}" data-option="${esc(o.key)}" data-stem="${esc(s.id)}" ${state.isSubmitted ? 'disabled' : ''}>
-          <span class="key">${esc(o.key)}</span><span>${highlight(o.text)}</span>${note}</button>`;
-      }).join('')}
+  } else if (type === 'order') {
+    const picked = val.length ? val : [];
+    answerArea = `<div class="order-area">
+      ${picked.length ? `<div class="order-picked">${picked.map((k, i) => {
+        const o = (s.options || []).find(x => x.key === k);
+        return `<button class="order-chip" data-unorder="${esc(k)}" data-stem="${esc(s.id)}" ${state.isSubmitted ? 'disabled' : ''}>${i + 1}. ${esc(o ? o.text : k)}</button>`;
+      }).join('')}</div>` : `<div class="order-hint muted small">依次点击选项排序</div>`}
+      <div class="choice-grid">${(s.options || []).map(o => {
+        const used = picked.includes(o.key);
+        return `<button class="answer-chip ${used ? 'selected' : ''}" data-order="${esc(o.key)}" data-stem="${esc(s.id)}" ${used || state.isSubmitted ? 'disabled' : ''}>${esc(o.key)}</button>`;
+      }).join('')}</div>
     </div>`;
+  } else if (type === 'self' || type === 'verify') {
+    const ref = cleanAns(s);
+    answerArea = `<div class="self-ref">
+      ${ref ? `<div class="self-answer"><span class="exp-label">参考答案：</span>${esc(ref)}</div>` : ''}
+      ${s.explanation ? `<div class="self-exp"><span class="exp-label">说明：</span>${esc(s.explanation)}</div>` : ''}
+      ${!ref && !s.explanation ? `<div class="muted small">${type === 'verify' ? '待原页核对，暂无标准答案' : '开放自评题，请对照讲义复盘'}</div>` : ''}
+    </div>`;
+  } else {
+    // 单选/多选/判断：参考站式 A-Q 字母按钮网格
+    const opts = (s.options || []).length ? s.options : 'ABCDEFGHIJKLMNOPQ'.split('').map(k => ({ key: k, text: '' }));
+    answerArea = `<div class="answer-choices"><div class="choice-grid">${opts.map(o => {
+      const selected = val.includes(o.key);
+      let cls = selected ? 'selected' : '';
+      if (res) {
+        const isAnswer = s.answer.includes(o.key);
+        if (isAnswer && selected) cls = 'correct';
+        else if (isAnswer && !selected) cls = 'missed';
+        else if (!isAnswer && selected) cls = 'wrong';
+      }
+      return `<button class="answer-chip ${cls}" data-option="${esc(o.key)}" data-stem="${esc(s.id)}" title="${esc(o.text || o.key)}" ${state.isSubmitted ? 'disabled' : ''}>${esc(o.key)}</button>`;
+    }).join('')}</div></div>`;
   }
+
   let exp = '';
-  if (state.isSubmitted && res) {
+  if (!['self', 'verify'].includes(type) && state.isSubmitted && res) {
     const cls = res.status === 'right' ? 'right' : res.status === 'partial' ? 'partial' : 'wrong';
-    const title = res.status === 'right' ? '✓ 回答正确' : res.status === 'partial' ? '◐ 部分正确（橙色 = 漏选）' : '✗ 回答有误';
+    const title = res.status === 'right' ? '✓ 回答正确' : res.status === 'partial' ? '◐ 部分正确' : '✗ 回答有误';
     const ansText = type === 'blank' ? (s.answer || []).join(' / ') : (s.answer || []).join('、');
     exp = `<div class="explanation ${cls}">
       <div class="ans-line">${title}　<span class="muted">正确答案：${esc(ansText)}</span></div>
-      <p><span class="exp-label">解析：</span>${esc(s.explanation || '暂无解析')}</p>
-      ${((s.lectureIds || currentGroup().lectureIds || [])).length ? `<div class="lecture-ref">📖 相关讲义：${(s.lectureIds || currentGroup().lectureIds || []).map(id => {
-        const lec = (state.data.lectures || []).find(l => l.id === id);
-        return lec ? `<button class="lecture-ref-link" data-lecture="${esc(id)}">${esc(lec.title)}</button>` : esc(id);
-      }).join(' · ')}</div>` : ''}
+      ${s.explanation ? `<p><span class="exp-label">解析：</span>${esc(s.explanation)}</p>` : ''}
     </div>`;
   }
-  return `<div class="stem-card" id="stem-${esc(s.id)}">
-    <div class="stem-head"><span class="stem-num">${index + 1}</span><span class="badge blue">${esc(typeLabel(type))}</span>
-      ${res ? `<span class="badge ${res.status === 'right' ? 'green' : res.status === 'partial' ? 'orange' : 'red'}">${res.status === 'right' ? '正确' : res.status === 'partial' ? '部分' : '错误'}</span>` : ''}
+
+  return `<div class="stem-row ${res ? 'stem-' + res.status : ''}" id="stem-${esc(s.id)}">
+    <div class="stem-main">
+      <span class="stem-number">${String(index + 1).padStart(2, '0')}</span>
+      <div class="stem-copy">
+        <div class="stem-heading"><p>${highlight(s.text)}</p><span class="answer-mode">${esc(mode)}</span>
+          ${res ? `<span class="result-dot ${res.status}">${res.status === 'right' ? '✓' : res.status === 'partial' ? '◐' : '✗'}</span>` : ''}
+        </div>
+        ${answerArea}${exp}
+      </div>
     </div>
-    <div class="stem-text">${highlight(s.text)}</div>
-    ${body}${exp}
   </div>`;
 }
 
@@ -384,35 +450,64 @@ function bindStemEvents(g) {
       renderSideProgress();
     };
   });
+  document.querySelectorAll('[data-order]').forEach(btn => {
+    btn.onclick = () => {
+      if (state.isSubmitted) return;
+      const id = btn.dataset.stem;
+      answers[id] = [...(answers[id] || []), btn.dataset.order];
+      store.set(KEYS.answers, answers);
+      renderQuiz();
+    };
+  });
+  document.querySelectorAll('[data-unorder]').forEach(btn => {
+    btn.onclick = () => {
+      if (state.isSubmitted) return;
+      const id = btn.dataset.stem;
+      answers[id] = (answers[id] || []).filter(k => k !== btn.dataset.unorder);
+      store.set(KEYS.answers, answers);
+      renderQuiz();
+    };
+  });
   document.querySelectorAll('[data-lecture]').forEach(btn => {
     btn.onclick = () => { state.lectureOpen = true; renderLecture(true); };
   });
 }
 
 function normalize(s) { return String(s == null ? '' : s).replace(/\s+/g, '').replace(/[，,。．.；;]/g, '').toLowerCase(); }
+function cleanAns(s) {
+  if (s.answerDisplay) return String(s.answerDisplay);
+  if ((s.answer || []).length) return s.answer.join('、');
+  return '';
+}
 
 function submitGroup() {
   const g = currentGroup();
   if (state.isSubmitted) { redoGroup(); return; }
-  const unanswered = g.stems.filter(s => !(answers[s.id] || []).some(v => String(v).trim() !== '')).length;
+  const unanswered = g.stems.filter(s => !['self', 'verify'].includes(s.type) && !(answers[s.id] || []).some(v => String(v).trim() !== '')).length;
   if (unanswered && !confirm(`还有 ${unanswered} 个小题未作答，确定提交吗？`)) return;
   const details = {};
   let correct = 0, partial = 0, wrong = 0;
   g.stems.forEach(s => {
     const given = answers[s.id] || [];
-    let status, blankOk;
+    let status = 'right', blankOk;
     if (s.type === 'blank') {
       blankOk = (s.blanks || []).map((_, i) => normalize(given[i]) === normalize(s.answer[i]));
       status = blankOk.every(Boolean) ? 'right' : blankOk.some(Boolean) ? 'partial' : 'wrong';
+    } else if (s.type === 'order') {
+      const right = (s.answer || []).map(normalize);
+      const got = given.filter(Boolean).map(normalize);
+      status = got.length === right.length && right.every((k, i) => k === got[i]) ? 'right'
+        : got.length === right.length && right.every(k => got.includes(k)) ? 'partial' : 'wrong';
+    } else if (s.type === 'self' || s.type === 'verify') {
+      status = 'right'; // 自评/待核对题不计分，按已查看处理
     } else {
       const rightSet = new Set(s.answer);
       const givenSet = new Set(given.filter(Boolean));
       const hitAll = [...rightSet].every(k => givenSet.has(k));
       const noExtra = [...givenSet].every(k => rightSet.has(k));
       status = hitAll && noExtra ? 'right' : hitAll && givenSet.size > rightSet.size ? 'partial' : hitAll ? 'partial' : 'wrong';
-      if (status === 'right') correct++; else if (status === 'partial') partial++; else wrong++;
     }
-    if (s.type === 'blank') { if (status === 'right') correct++; else if (status === 'partial') partial++; else wrong++; }
+    if (status === 'right') correct++; else if (status === 'partial') partial++; else wrong++;
     details[s.id] = { status, blankOk };
   });
   state.results = { correct, partial, wrong, total: g.stems.length, details };
@@ -472,10 +567,15 @@ function renderLecture(force) {
     return;
   }
   const lecs = (state.data.lectures || []).filter(l => (g.lectureIds || []).includes(l.id));
-  $('lectureSub').textContent = lecs.length ? `为「${g.title}」关联` : '本题组暂未关联讲义';
+  $('lectureSub').textContent = lecs.length ? `已关联 ${lecs.length} 份讲义` : '本题组暂无讲义';
   $('lectureBody').innerHTML = lecs.length
     ? lecs.map(l => `<div class="lecture-card"><h4>${esc(l.title)}</h4><div class="page">${esc(l.page || '')}</div>${l.html || ''}</div>`).join('')
-    : '<div class="lecture-empty">本题组暂未关联讲义。<br>可在题库数据中通过 lectureIds 字段添加。</div>';
+    : `<div class="lecture-empty">
+        <div class="lec-guide-icon">▤</div>
+        <p>本题组暂未关联讲义</p>
+        <div class="small muted">题目来源：${esc(g.source)}</div>
+        <a class="lec-link" href="https://app.notion.com/p/41133d3af50a810794ccf4cdf567b61a" target="_blank" rel="noopener">查看考试重点资料 →</a>
+      </div>`;
 }
 
 /* ============ 收藏 / 笔记 ============ */
@@ -640,6 +740,7 @@ function showToast(text) {
 
 /* ============ 事件绑定 ============ */
 function bindEvents() {
+  $('favCollectionBtn').onclick = openFavorites;
   $('resetFilterBtn').onclick = () => {
     state.filters = { chapter: '全部章节', source: '全部来源', type: '全部题型' };
     state.visibleCount = 60;

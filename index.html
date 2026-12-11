@@ -43,18 +43,21 @@
       <!-- 左侧筛选栏 -->
       <aside class="sidebar" id="sidebar">
         <div class="side-head">
-          <span class="side-title">筛选题目</span>
+          <span class="side-title" id="sideTitle">内科章节</span>
           <button class="link-btn" id="resetFilterBtn">重置</button>
         </div>
+        <button class="fav-collection" id="favCollectionBtn">
+          <span class="ico">☆</span><span>收藏本</span><span class="cnt" id="favCount">0</span>
+        </button>
+        <div class="side-caption">系统 / 讲义章节</div>
         <div class="filter-block">
-          <div class="filter-label">章节</div>
-          <div class="filter-list" id="chapterFilter"></div>
+          <div class="filter-list tree-list" id="chapterFilter"></div>
         </div>
-        <div class="filter-block">
+        <div class="filter-block collapsible-block">
           <div class="filter-label">题目来源</div>
           <div class="filter-list" id="sourceFilter"></div>
         </div>
-        <div class="filter-block">
+        <div class="filter-block collapsible-block">
           <div class="filter-label">题型</div>
           <div class="filter-list" id="typeFilter"></div>
         </div>
@@ -74,11 +77,11 @@
       </main>
 
       <!-- 讲义栏 -->
-      <aside class="lecture-panel" id="lecturePanel" hidden>
+      <aside class="lecture-panel" id="lecturePanel">
         <div class="lecture-head">
           <div>
-            <strong>讲义速查</strong>
-            <small id="lectureSub">与本题组相关</small>
+            <strong>讲义依据</strong>
+            <small id="lectureSub">已关联 0 份讲义</small>
           </div>
           <button class="icon-btn" id="lectureClose" title="收起讲义栏" aria-label="收起讲义栏">×</button>
         </div>
